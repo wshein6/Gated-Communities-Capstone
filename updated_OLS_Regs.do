@@ -1,11 +1,17 @@
 cd "C:\Users\willi\Downloads"
 import excel "GatedCommunitiesXLversion.xlsx", firstrow clear
+clear 
+
+import excel "GatedCommunitiesXLversionmeanimpute.xlsx", firstrow clear
+
 ssc install outreg2
 ssc install rdrobust, replace
 ssc install rdplot, replace
 ssc install rddensity, replace
+ssc install ftools
+ssc install reghdfe
 
-*variables
+//#variables
 gen has_security =  (gate_restricted_entrance == 1 | general_security == 1| guards == 1 | wall == 1)
 
 gen has_rec = (parks ==1 | public_amenities ==1 | commercial_areas ==1 | community_centers_clubs == 1)
@@ -21,7 +27,7 @@ gen resid_util = (gas_general == 1 | sewage_drainage_system ==1 | util_general =
 gen has_QOL = (healthcare ==1 | roads_transport == 1 |governance ==1 | education == 1)
 
 
-
+gen ln_area = ln(area_km2)
 
 gen in_lahore = (city == "lahore")
 
@@ -55,25 +61,24 @@ gen DHA = (society_map_parent_society_clean == "DHA Defence")
 
 encode city, gen(city_id)
 
-*FE Construction
+*dummies for pasting 
+in_lahore in_faisalabad in_bahawalpur in_gujranwala in_gwadar in_hyderabad in_islamabad in_karachi in_multan in_peshawar in_rawalpindi in_sahiwal in_sargodha in_sialkot 
 
-egen city_fe = group(city)
-
-* ── Step 2: Set base category ──
-fvset base 1 city_fe
-
-* ── Step 3: FE construction ──
+*FE Construction (cross sectional fixed effect adapted from armington cross sectional trade anaylsis)
+egen city_fe = group(city) 
+*13 cities, 8 is Lahore
+fvset base 8 city_fe
 tab city, gen(CITY)
 
 
+xi: reg y x i.city
 
-in_lahore in_faisalabad in_bahawalpur in_gujranwala in_gwadar in_hyderabad in_islamabad in_karachi in_multan in_peshawar in_rawalpindi in_sahiwal in_sargodha in_sialkot 
+regdhfe y x, a(city)
 
+tab city, gen(city_)
+reg y x y city_*
 
-
-
-
-
+//#Regs 
 putexcel set "OLS_Regs.xlsx", sheet("Results") replace
 **Reg 1: All
 reg gate_restricted_entrance electricity_backup electricity_grid_stations gas_general  general_security guards healthcare parks patrol public_amenities religious_sites roads_transport sewage_drainage_system telecom util_general wall water_general water_overhead_tanks water_underground_tanks roads_transport sewage_drainage_system util_general water_filtration_plants governance education if  society_map_subsociety == 0
@@ -236,7 +241,7 @@ etable, estimates(m1 m2 m3 m4) mstat(N) mstat(r2) mstat(r2_a) export(distancereg
 
 *FE ln(distance)
 
-gen ln_area = ln(area_km2)
+
 
 reg gate_restricted_entrance electricity_backup electricity_grid_stations gas_general healthcare parks public_amenities religious_sites roads_transport sewage_drainage_system telecom util_general water_general water_overhead_tanks water_underground_tanks roads_transport sewage_drainage_system util_general water_filtration_plants governance education commercial_areas community_centers_clubs city_fe society_map_subsociety DHA ln_area 
 estimates store m1
@@ -306,6 +311,63 @@ estimates store m6
 reg resid_util has_QOL has_water has_security has_rec has_electricity religious_sites city_fe society_map_subsociety DHA ln_area
 estimates store m7
 
-etable, estimates(m1 m2 m3 m4 m5 m6 m7) mstat(N) mstat(r2) mstat(r2_a) export(familyregs.docx, replace)
+etable, estimates(m1 m2 m3 m4 m5 m6 m7) mstat(N) mstat(r2) mstat(r2_a) export(familyregs.xlsx, replace)
+
+
+*Lasso Fams
+lasso linear has_security has_rec has_water has_electricity has_QOL resid_util religious_sites city_fe society_map_subsociety DHA ln_area
+lassocoef
+
+lasso linear has_rec has_security has_water has_electricity has_QOL resid_util religious_sites city_fe society_map_subsociety DHA ln_area
+lassocoef
+
+
+
+capture drop cityfe
+*new FEs
+reghdfe gate_restricted_entrance electricity_backup electricity_grid_stations gas_general healthcare parks public_amenities religious_sites roads_transport sewage_drainage_system telecom util_general water_general water_overhead_tanks water_underground_tanks roads_transport sewage_drainage_system util_general water_filtration_plants governance education commercial_areas community_centers_clubs society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m1
+tabstat cityfe, by(city_id)
+
+capture drop cityfe
+*FE with agg. fixed effect 
+reghdfe gate_restricted_entrance electricity_backup electricity_grid_stations gas_general healthcare parks public_amenities religious_sites roads_transport sewage_drainage_system telecom util_general water_general water_overhead_tanks water_underground_tanks roads_transport sewage_drainage_system util_general water_filtration_plants governance education commercial_areas community_centers_clubs society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+egen byte one = tag(city_id)
+summarize cityfe if one, detail
+
+*famregs now with fes
+capture drop cityfe
+reghdfe has_security has_rec has_water has_electricity has_QOL resid_util religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m2
+tabstat cityfe, by(city_id)
+
+capture drop cityfe
+reghdfe has_rec has_security has_water has_electricity has_QOL resid_util religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m3
+
+capture drop cityfe
+reghdfe has_water has_security has_rec has_electricity has_QOL resid_util religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m4
+
+capture drop cityfe
+reghdfe has_electricity has_water has_security has_rec has_QOL resid_util religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m5
+
+capture drop cityfe
+reghdfe has_QOL has_water has_security has_rec has_electricity resid_util religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m6
+
+
+capture drop cityfe
+reghdfe resid_util has_QOL has_water has_security has_rec has_electricity religious_sites society_map_subsociety DHA ln_area, absorb(cityfe = city_id) vce(cluster city_id)
+estimates store m7
+
+
+
+
+
+
+
+etable, estimates(m1 m2 m3 m4 m5 m6 m7) mstat(N) mstat(r2) mstat(r2_a) export(newfes.xlsx, replace)
 
 
